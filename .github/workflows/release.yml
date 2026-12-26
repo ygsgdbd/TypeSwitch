@@ -96,16 +96,7 @@ jobs:
           xcode-version: '26.5'
 
       - name: Install Tuist
-        run: brew install tuist
-
-      - name: Verify Tuist version
-        run: |
-          TUIST_VERSION="$(tr -d '[:space:]' < .tuist-version)"
-          INSTALLED_TUIST_VERSION="$(tuist version | tr -d '[:space:]')"
-          if [[ "$INSTALLED_TUIST_VERSION" != "$TUIST_VERSION" ]]; then
-            echo "::error title=Tuist version mismatch::Expected ${TUIST_VERSION}, got ${INSTALLED_TUIST_VERSION}."
-            exit 1
-          fi
+        run: script/install_tuist.sh
 
       - name: Generate Xcode Project
         env:

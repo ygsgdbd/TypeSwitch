@@ -74,7 +74,10 @@ jobs:
           xcode-version: '26.5'
 
       - name: Install tools
-        run: brew install just tuist
+        run: brew install just
+
+      - name: Install pinned Tuist
+        run: script/install_tuist.sh
 
       - name: Run tests
         run: just test
