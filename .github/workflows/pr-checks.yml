@@ -13,7 +13,7 @@ concurrency:
 jobs:
   release-scripts:
     name: Release Scripts
-    runs-on: macos-26
+    runs-on: macos-15
 
     steps:
       - name: Checkout
@@ -30,7 +30,7 @@ jobs:
 
   format:
     name: Format
-    runs-on: macos-26
+    runs-on: macos-15
 
     steps:
       - name: Checkout
