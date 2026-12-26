@@ -18,7 +18,7 @@ if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
     exit 1
 fi
 
-unzip -q -o "$ARCHIVE" tuist -d "$INSTALL_ROOT"
+unzip -q -o "$ARCHIVE" -d "$INSTALL_ROOT"
 chmod +x "$INSTALL_ROOT/tuist"
 echo "$INSTALL_ROOT" >> "${GITHUB_PATH:?GITHUB_PATH must be set by GitHub Actions}"
 "$INSTALL_ROOT/tuist" version
