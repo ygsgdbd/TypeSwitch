@@ -17,7 +17,7 @@ let project = Project(
         .remote(url: "https://github.com/pointfreeco/swift-dependencies", requirement: .upToNextMajor(from: "1.14.1")),
         .remote(url: "https://github.com/pointfreeco/swift-perception", requirement: .upToNextMajor(from: "2.0.10")),
         .remote(url: "https://github.com/pointfreeco/swift-sharing", requirement: .upToNextMajor(from: "2.9.1")),
-        .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .upToNextMajor(from: "2.9.4")),
+        .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
     ],
     settings: .settings(
         base: [
@@ -52,7 +52,6 @@ let project = Project(
                 "CFBundleLocalizations": ["zh-Hans", "zh-Hant", "en"], // 支持的语言列表
                 "CFBundleName": "$(PRODUCT_NAME)",
                 "CFBundlePackageType": "APPL",
-                "AppleLanguages": ["zh-Hans"], // 设置默认语言为简体中文
                 "NSHumanReadableCopyright": "Copyright © 2024 ygsgdbd. All rights reserved.",
                 "LSApplicationCategoryType": "public.app-category.utilities",
                 "LSMinimumSystemVersion": "14.0",
@@ -67,7 +66,6 @@ let project = Project(
             ]),
             sources: ["TypeSwitch/Sources/**"],
             resources: ["TypeSwitch/Resources/**"],
-            entitlements: .file(path: "Tuist/Signing/TypeSwitch.entitlements"),
             dependencies: [
                 .package(product: "CasePaths"),
                 .package(product: "ComposableArchitecture"),

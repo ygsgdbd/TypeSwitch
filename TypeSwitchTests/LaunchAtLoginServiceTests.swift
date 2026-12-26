@@ -37,6 +37,21 @@ final class LaunchAtLoginServiceTests: XCTestCase {
         XCTAssertTrue(fixture.reports.isEmpty)
     }
 
+    func testStatusIgnoresFallbackLaunchAgentWithUnexpectedArguments() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let plist: [String: Any] = [
+            "Label": "top.ygsgdbd.TypeSwitch",
+            "ProgramArguments": [fixture.executableURL.path, "--readme-demo"],
+            "RunAtLoad": true,
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: fixture.plistURL)
+
+        XCTAssertEqual(LaunchAtLoginService.status(environment: fixture.environment()), .disabled)
+        XCTAssertTrue(fixture.reports.isEmpty)
+    }
+
     func testMissingFallbackPreservesServiceManagementStatusWithoutErrors() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }

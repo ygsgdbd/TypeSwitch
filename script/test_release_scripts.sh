@@ -274,6 +274,11 @@ JOB_NAMES=$(awk '
 
 assert_contains "$WORKFLOW" 'group: release-${{ github.repository }}'
 assert_contains "$WORKFLOW" 'cancel-in-progress: false'
+for workflow in "$WORKFLOW" "$PR_WORKFLOW"; do
+  if grep -E '^ *uses: .+@(v|main|master|[0-9]+\.[0-9]+)' "$workflow" >/dev/null; then
+    fail "$workflow must pin third-party actions to commit SHAs."
+  fi
+done
 assert_not_contains "$WORKFLOW" 'queue:'
 assert_contains "$WORKFLOW" 'git fetch --force origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"'
 assert_contains "$WORKFLOW" "git tag --merged origin/main --list 'v*'"

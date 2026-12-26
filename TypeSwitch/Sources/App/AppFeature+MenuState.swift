@@ -151,10 +151,11 @@ extension AppFeature.State {
     }
 
     var totalSuccessfulSwitchCount: Int {
-        appSwitchStatisticsStore.counts
-            .filter { !ignoredAppBundleIdsForMenu.contains($0.key) && $0.value > 0 }
-            .values
-            .reduce(0, +)
+        appSwitchStatisticsStore.counts.reduce(into: 0) { total, entry in
+            guard !ignoredAppBundleIdsForMenu.contains(entry.key), entry.value > 0 else { return }
+            let (sum, overflow) = total.addingReportingOverflow(entry.value)
+            total = overflow ? .max : sum
+        }
     }
 
     var switchStatisticsItems: [SwitchStatisticsItem] {

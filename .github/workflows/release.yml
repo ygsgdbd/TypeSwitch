@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
@@ -91,12 +91,21 @@ jobs:
           fi
 
       - name: Setup Xcode
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@1242409711ff5721add51979e9e11e23ebb7e5a4 # v1
         with:
           xcode-version: '26.5'
 
       - name: Install Tuist
         run: brew install tuist
+
+      - name: Verify Tuist version
+        run: |
+          TUIST_VERSION="$(tr -d '[:space:]' < .tuist-version)"
+          INSTALLED_TUIST_VERSION="$(tuist version | tr -d '[:space:]')"
+          if [[ "$INSTALLED_TUIST_VERSION" != "$TUIST_VERSION" ]]; then
+            echo "::error title=Tuist version mismatch::Expected ${TUIST_VERSION}, got ${INSTALLED_TUIST_VERSION}."
+            exit 1
+          fi
 
       - name: Generate Xcode Project
         env:
@@ -237,12 +246,12 @@ jobs:
         run: script/verify_release.sh "$RELEASE_TAG" .
 
       - name: Attest release artifact
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: TypeSwitch-macOS-universal.zip
 
       - name: Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
             TypeSwitch-macOS-universal.zip
@@ -265,7 +274,7 @@ jobs:
 
     steps:
       - name: Checkout release scripts
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.publish.outputs.commit }}
 
@@ -288,7 +297,7 @@ jobs:
           fi
 
       - name: Checkout Homebrew tap
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: ygsgdbd/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}

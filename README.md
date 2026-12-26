@@ -46,7 +46,7 @@
 
 - macOS 14.0 or later
 - Enabled macOS keyboard layouts or input methods
-- macOS permissions needed for app activation monitoring, system input method switching, and optional Login Items
+- No Accessibility or Automation permission is required for normal operation. macOS may request approval when you enable Launch at Login.
 
 ## 📦 Installation
 
@@ -90,7 +90,7 @@ brew upgrade typeswitch
 2. Drag `TypeSwitch.app` to the Applications folder.
 3. In Applications, Control-click or right-click `TypeSwitch.app`, choose `Open`, then confirm that you want to open it.
 4. If macOS still blocks the app, open System Settings → Privacy & Security, find the TypeSwitch security message, and choose `Open Anyway`.
-5. Grant any system permissions macOS requests.
+5. Approve only the system permission requested by a feature you enable, such as Launch at Login.
 6. TypeSwitch checks GitHub Releases silently. When a new version is available, the menu shows its version; click it to open the update window.
 
 ## 🧭 Usage
