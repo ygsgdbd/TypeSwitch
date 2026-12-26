@@ -20,6 +20,8 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Install actionlint
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: brew install actionlint
 
       - name: Validate workflows
@@ -37,6 +39,8 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Install just
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: brew install just
 
       - name: Install pinned SwiftFormat
@@ -74,6 +78,8 @@ jobs:
           xcode-version: '26.5'
 
       - name: Install tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: brew install just
 
       - name: Install pinned Tuist
