@@ -20,9 +20,22 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Install actionlint
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: brew install actionlint
+        run: |
+          ACTIONLINT_VERSION='1.7.12'
+          ACTIONLINT_DIR="$RUNNER_TEMP/actionlint"
+          ACTIONLINT_ARCHIVE="$RUNNER_TEMP/actionlint.tar.gz"
+          mkdir -p "$ACTIONLINT_DIR"
+          curl -fsSL \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_darwin_amd64.tar.gz" \
+            -o "$ACTIONLINT_ARCHIVE"
+          EXPECTED_SHA256='5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644'
+          ACTUAL_SHA256="$(shasum -a 256 "$ACTIONLINT_ARCHIVE" | awk '{print $1}')"
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "::error title=actionlint checksum mismatch::Expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA256}."
+            exit 1
+          fi
+          tar -xzf "$ACTIONLINT_ARCHIVE" -C "$ACTIONLINT_DIR"
+          echo "$ACTIONLINT_DIR" >> "$GITHUB_PATH"
 
       - name: Validate workflows
         run: actionlint .github/workflows/*.yml
@@ -37,11 +50,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Install just
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: brew install just
 
       - name: Install pinned SwiftFormat
         run: |
@@ -62,7 +70,7 @@ jobs:
           echo "$SWIFTFORMAT_DIR" >> "$GITHUB_PATH"
 
       - name: Check formatting
-        run: just lint-ci
+        run: swiftformat --cache ignore --lint . --reporter github-actions-log
 
   tests:
     name: Tests
@@ -77,13 +85,25 @@ jobs:
         with:
           xcode-version: '26.5'
 
-      - name: Install tools
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: brew install just
-
       - name: Install pinned Tuist
         run: script/install_tuist.sh
 
       - name: Run tests
-        run: just test
+        run: |
+          TUIST_VERSION="$(tr -d '[:space:]' < .tuist-version)"
+          INSTALLED_TUIST_VERSION="$(tuist version | tr -d '[:space:]')"
+          if [[ "$INSTALLED_TUIST_VERSION" != "$TUIST_VERSION" ]]; then
+            echo "::error title=Tuist version mismatch::Expected ${TUIST_VERSION}, got ${INSTALLED_TUIST_VERSION}."
+            exit 1
+          fi
+          tuist generate --no-open
+          xcodebuild test \
+            -project TypeSwitch.xcodeproj \
+            -scheme TypeSwitch \
+            -destination 'platform=macOS' \
+            -testLanguage zh-Hans \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGN_IDENTITY='' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
