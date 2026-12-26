@@ -70,6 +70,8 @@ struct SwitchingFeature {
         @Shared var appSwitchStatisticsStore: AppSwitchStatisticsStore
         @Shared var fallbackRuleStore: FallbackRuleStore
         var currentFrontmostBundleId: String?
+        var nextFrontmostLoadID = 0
+        var pendingFrontmostLoadID: Int?
         var inputMethodCatalogStatus: InputMethodCatalogStatus = .loading
         var inputMethods: [InputMethod] = []
         var lastSwitchAttempt: LastSwitchAttempt?
@@ -136,7 +138,8 @@ struct SwitchingFeature {
     }
 
     enum ResponseAction: Equatable, Sendable {
-        case frontmostApplicationLoaded(AppInfo?)
+        case frontmostApplicationLoadedLegacy(AppInfo?)
+        case frontmostApplicationLoaded(id: Int, appInfo: AppInfo?)
         case frontmostApplicationRetried(retryID: Int, appInfo: AppInfo?)
         case inputMethodsLoaded(
             refreshID: Int,
@@ -155,6 +158,7 @@ struct SwitchingFeature {
         case observeInputMethods
         case reloadInputMethods
         case retryCurrentApp
+        case cancelProgrammaticSwitch
         case applicationActivated(AppInfo)
         case applicationTerminated(bundleId: String)
         case applicationIgnored(bundleId: String)
@@ -173,9 +177,15 @@ struct SwitchingFeature {
             switch action {
             case .loadInitialState:
                 let refreshEffect = beginInputMethodRefresh(in: &state)
+                let loadID = state.nextFrontmostLoadID
+                state.nextFrontmostLoadID += 1
+                state.pendingFrontmostLoadID = loadID
                 return .concatenate(
                     .run { send in
-                        await send(.response(.frontmostApplicationLoaded(await workspaceClient.frontmostApplication())))
+                        await send(.response(.frontmostApplicationLoaded(
+                            id: loadID,
+                            appInfo: await workspaceClient.frontmostApplication()
+                        )))
                     },
                     refreshEffect
                 )
@@ -198,7 +208,19 @@ struct SwitchingFeature {
                     .cancellable(id: CancelID.inputMethodSelection, cancelInFlight: true)
                 )
 
-            case .response(.frontmostApplicationLoaded(let appInfo)):
+            case .response(.frontmostApplicationLoadedLegacy(let appInfo)):
+                state.pendingFrontmostLoadID = nil
+                state.currentFrontmostBundleId = appInfo?.bundleId
+                if let appInfo {
+                    state.$appRulesStore.withLock { $0.upsertRecord(for: appInfo, at: now) }
+                }
+                return .none
+
+            case .response(.frontmostApplicationLoaded(let id, let appInfo)):
+                guard state.pendingFrontmostLoadID == id else {
+                    return .none
+                }
+                state.pendingFrontmostLoadID = nil
                 state.currentFrontmostBundleId = appInfo?.bundleId
                 if let appInfo {
                     state.$appRulesStore.withLock { $0.upsertRecord(for: appInfo, at: now) }
@@ -217,6 +239,7 @@ struct SwitchingFeature {
                 return beginInputMethodRefresh(in: &state)
 
             case .system(.inputMethodSelectedChanged(let inputMethodId)):
+                var shouldCancelProgrammaticSwitch = false
                 if var pendingSwitch = state.pendingProgrammaticSwitch {
                     if pendingSwitch.inputMethodId == inputMethodId {
                         pendingSwitch.didObserveTargetSelection = true
@@ -227,10 +250,14 @@ struct SwitchingFeature {
                         pendingSwitch.didObserveTargetSelection = false
                         state.pendingProgrammaticSwitch = pendingSwitch
                     }
+                    state.pendingProgrammaticSwitch = nil
+                    shouldCancelProgrammaticSwitch = true
                 }
 
                 guard let bundleId = state.currentFrontmostBundleId else {
-                    return .none
+                    return shouldCancelProgrammaticSwitch
+                        ? .cancel(id: CancelID.programmaticSwitch)
+                        : .none
                 }
 
                 if let lastSwitchAttempt = state.lastSwitchAttempt,
@@ -243,7 +270,9 @@ struct SwitchingFeature {
 
                 if case .followLast(let previousInputMethodId) = state.appRulesStore.rules[bundleId]?.strategy {
                     guard previousInputMethodId != inputMethodId else {
-                        return .none
+                        return shouldCancelProgrammaticSwitch
+                            ? .cancel(id: CancelID.programmaticSwitch)
+                            : .none
                     }
 
                     let updateDate = now
@@ -253,10 +282,14 @@ struct SwitchingFeature {
                         rule.updatedAt = updateDate
                         store.rules[bundleId] = rule
                     }
-                    return .none
+                    return shouldCancelProgrammaticSwitch
+                        ? .cancel(id: CancelID.programmaticSwitch)
+                        : .none
                 }
 
-                return .none
+                return shouldCancelProgrammaticSwitch
+                    ? .cancel(id: CancelID.programmaticSwitch)
+                    : .none
 
             case let .response(.inputMethodsLoaded(refreshID, .success(inputMethods))):
                 guard state.pendingInputMethodRefreshID == refreshID else {
@@ -316,6 +349,11 @@ struct SwitchingFeature {
             case .retryCurrentApp:
                 return retryFrontmostApplicationEffect(in: &state)
 
+            case .cancelProgrammaticSwitch:
+                state.pendingProgrammaticSwitch = nil
+                state.shouldRetryFrontmostAfterInputMethodRefresh = false
+                return .cancel(id: CancelID.programmaticSwitch)
+
             case .applicationIgnored(let bundleId):
                 guard state.currentFrontmostBundleId == bundleId
                     || state.pendingProgrammaticSwitch?.bundleId == bundleId
@@ -327,6 +365,7 @@ struct SwitchingFeature {
                 let wasCurrentApp = state.currentFrontmostBundleId == bundleId
                 if wasCurrentApp {
                     state.currentFrontmostBundleId = nil
+                    state.pendingFrontmostLoadID = nil
                     state.pendingFrontmostRetryID = nil
                     state.shouldRetryFrontmostAfterInputMethodRefresh = false
                 }
@@ -338,6 +377,7 @@ struct SwitchingFeature {
 
             case .applicationActivated(let appInfo):
                 state.pendingFrontmostRetryID = nil
+                state.pendingFrontmostLoadID = nil
                 return handleActivatedApplication(appInfo, state: &state)
             }
         }

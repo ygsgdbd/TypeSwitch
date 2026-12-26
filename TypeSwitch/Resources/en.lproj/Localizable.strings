@@ -47,7 +47,7 @@
 
 // Switches
 "switch_statistics.menu_title" = "Switches (%d)";
-"switch_statistics.app_count" = "%d switches";
+"switch_statistics.app_count" = "Switches: %d";
 "switch_statistics.empty" = "No switch statistics";
 "switch_statistics.clear" = "Clear Stats";
 "switch_statistics.clear_confirmation.title" = "Clear stats?";

@@ -124,7 +124,11 @@ private extension LaunchAtLoginService {
     static func fallbackLaunchAgentIsEnabled(environment: LaunchAtLoginServiceEnvironment) -> Bool {
         guard
             let executableURL = environment.executableURL(),
-            let arguments = fallbackProgramArguments(environment: environment),
+            let plist = fallbackLaunchAgentPropertyList(environment: environment),
+            plist["Label"] as? String == launchAgentIdentifier,
+            plist["RunAtLoad"] as? Bool == true,
+            let arguments = plist["ProgramArguments"] as? [String],
+            arguments.count == 1,
             let executablePath = arguments.first
         else {
             return false
@@ -133,7 +137,7 @@ private extension LaunchAtLoginService {
         return normalizedPath(executablePath) == normalizedPath(executableURL.path)
     }
 
-    static func fallbackProgramArguments(environment: LaunchAtLoginServiceEnvironment) -> [String]? {
+    static func fallbackLaunchAgentPropertyList(environment: LaunchAtLoginServiceEnvironment) -> [String: Any]? {
         do {
             let data = try Data(contentsOf: environment.plistURL)
             guard let plist = try PropertyListSerialization.propertyList(
@@ -141,13 +145,15 @@ private extension LaunchAtLoginService {
                 options: [],
                 format: nil
             ) as? [String: Any],
+                plist["Label"] is String,
+                plist["RunAtLoad"] is Bool,
                 let arguments = plist["ProgramArguments"] as? [String],
                 !arguments.isEmpty
             else {
                 throw CocoaError(.propertyListReadCorrupt)
             }
 
-            return arguments
+            return plist
         } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
             return nil
         } catch {

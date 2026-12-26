@@ -30,11 +30,20 @@ final class AppFeatureTests: XCTestCase {
         }
 
         await store.send(.task) {
+            $0.nextLaunchAtLoginRequestID = 1
+            $0.pendingLaunchAtLoginRequestID = 0
+            $0.nextRunningAppsRefreshID = 1
+            $0.pendingRunningAppsRefreshID = 0
+            $0.switching.nextFrontmostLoadID = 1
+            $0.switching.pendingFrontmostLoadID = 0
             $0.switching.nextInputMethodRefreshID = 1
             $0.switching.pendingInputMethodRefreshID = 0
         }
-        await store.receive(.response(.launchAtLoginLoaded(.disabled)))
-        await store.receive(.switching(.response(.frontmostApplicationLoaded(app)))) {
+        await store.receive(.response(.launchAtLoginLoaded(id: 0, status: .disabled))) {
+            $0.pendingLaunchAtLoginRequestID = nil
+        }
+        await store.receive(.switching(.response(.frontmostApplicationLoaded(id: 0, appInfo: app)))) {
+            $0.switching.pendingFrontmostLoadID = nil
             $0.switching.currentFrontmostBundleId = app.bundleId
         }
         await store.receive(.switching(.response(.inputMethodsLoaded(refreshID: 0, result: .success(inputMethods))))) {
@@ -42,7 +51,8 @@ final class AppFeatureTests: XCTestCase {
             $0.switching.inputMethodCatalogStatus = .ready
             $0.switching.inputMethods = inputMethods
         }
-        await store.receive(.response(.runningApps([app]))) {
+        await store.receive(.response(.runningAppsLoaded(id: 0, apps: [app]))) {
+            $0.pendingRunningAppsRefreshID = nil
             $0.runningApps = [app]
         }
         await store.finish()
@@ -115,7 +125,7 @@ final class AppFeatureTests: XCTestCase {
         }
         store.dependencies.date = .constant(now)
 
-        await store.send(.switching(.response(.frontmostApplicationLoaded(app)))) {
+        await store.send(.switching(.response(.frontmostApplicationLoadedLegacy(app)))) {
             $0.switching.currentFrontmostBundleId = app.bundleId
             $0.$appRulesStore.withLock {
                 $0.rules[app.bundleId] = AppRuleRecord(
@@ -129,7 +139,7 @@ final class AppFeatureTests: XCTestCase {
             }
         }
 
-        await store.send(.response(.launchAtLoginLoaded(.enabled))) {
+        await store.send(.response(.launchAtLoginLoadedLegacy(.enabled))) {
             $0.launchAtLoginStatus = .enabled
         }
 
@@ -140,12 +150,94 @@ final class AppFeatureTests: XCTestCase {
         XCTAssertTrue(store.state.launchAtLoginEnabled)
     }
 
+    func testStaleInitialFrontmostResponseDoesNotReplaceActivatedApp() async {
+        let initialApp = AppInfo(bundleId: "com.test.initial", name: "Initial", path: "/Applications/Initial.app")
+        let activatedApp = AppInfo(bundleId: "com.test.activated", name: "Activated", path: "/Applications/Activated.app")
+        var initialState = AppFeature.State()
+        initialState.switching.pendingFrontmostLoadID = 0
+        initialState.$appRulesStore.withLock {
+            $0.rules[activatedApp.bundleId] = makeRule(app: activatedApp, strategy: .none)
+        }
+        let store = TestStore(initialState: initialState) {
+            AppFeature()
+        }
+        store.dependencies.date = .constant(Date(timeIntervalSince1970: 20))
+
+        await store.send(.system(.workspaceEvent(.activated(activatedApp)))) {
+            $0.switching.currentFrontmostBundleId = activatedApp.bundleId
+            $0.switching.pendingFrontmostLoadID = nil
+        }
+        await store.send(.switching(.response(.frontmostApplicationLoaded(
+            id: 0,
+            appInfo: initialApp
+        ))))
+
+        XCTAssertEqual(store.state.currentFrontmostBundleId, activatedApp.bundleId)
+    }
+
+    func testStaleRunningAppsResponseDoesNotReplaceLatestSnapshot() async {
+        let staleApp = AppInfo(bundleId: "com.test.stale", name: "Stale", path: "/Applications/Stale.app")
+        let latestApp = AppInfo(bundleId: "com.test.latest", name: "Latest", path: "/Applications/Latest.app")
+        var initialState = AppFeature.State()
+        initialState.runningApps = [latestApp]
+        initialState.nextRunningAppsRefreshID = 2
+        initialState.pendingRunningAppsRefreshID = 1
+        let store = TestStore(initialState: initialState) {
+            AppFeature()
+        }
+
+        await store.send(.response(.runningAppsLoaded(id: 0, apps: [staleApp])))
+
+        XCTAssertEqual(store.state.runningApps, [latestApp])
+    }
+
+    func testStaleLaunchAtLoginResponseDoesNotReplaceLatestStatus() async {
+        var initialState = AppFeature.State()
+        initialState.launchAtLoginStatus = .enabled
+        initialState.nextLaunchAtLoginRequestID = 2
+        initialState.pendingLaunchAtLoginRequestID = 1
+        let store = TestStore(initialState: initialState) {
+            AppFeature()
+        }
+
+        await store.send(.response(.launchAtLoginLoaded(id: 0, status: .disabled)))
+
+        XCTAssertEqual(store.state.launchAtLoginStatus, .enabled)
+    }
+
+    func testChangingStrategyCancelsPendingProgrammaticSwitch() async {
+        let app = AppInfo(bundleId: "com.test.editor", name: "Editor", path: "/Applications/Editor.app")
+        var initialState = AppFeature.State()
+        initialState.switching.currentFrontmostBundleId = app.bundleId
+        initialState.switching.pendingProgrammaticSwitch = .init(
+            appName: app.name,
+            attemptID: 0,
+            bundleId: app.bundleId,
+            inputMethodId: "ime.en"
+        )
+        initialState.$appRulesStore.withLock {
+            $0.rules[app.bundleId] = makeRule(app: app, strategy: .fixed(inputMethodId: "ime.en"))
+        }
+        let store = TestStore(initialState: initialState) {
+            AppFeature()
+        }
+        store.dependencies.date = .constant(Date(timeIntervalSince1970: 20))
+
+        await store.send(.view(.setStrategy(bundleId: app.bundleId, strategy: .none))) {
+            $0.$appRulesStore.withLock {
+                $0.rules[app.bundleId]?.strategy = .none
+                $0.rules[app.bundleId]?.updatedAt = Date(timeIntervalSince1970: 20)
+            }
+            $0.switching.pendingProgrammaticSwitch = nil
+        }
+    }
+
     func testLaunchAtLoginLoadedRequiresApprovalKeepsToggleOn() async {
         let store = TestStore(initialState: AppFeature.State()) {
             AppFeature()
         }
 
-        await store.send(.response(.launchAtLoginLoaded(.requiresApproval))) {
+        await store.send(.response(.launchAtLoginLoadedLegacy(.requiresApproval))) {
             $0.launchAtLoginStatus = .requiresApproval
         }
 
@@ -163,9 +255,12 @@ final class AppFeatureTests: XCTestCase {
         }
 
         await store.send(.view(.setLaunchAtLogin(true))) {
+            $0.nextLaunchAtLoginRequestID = 1
+            $0.pendingLaunchAtLoginRequestID = 0
             $0.launchAtLoginStatus = .enabled
         }
-        await store.receive(.response(.launchAtLoginLoaded(.requiresApproval))) {
+        await store.receive(.response(.launchAtLoginLoaded(id: 0, status: .requiresApproval))) {
+            $0.pendingLaunchAtLoginRequestID = nil
             $0.launchAtLoginStatus = .requiresApproval
         }
 
@@ -987,8 +1082,12 @@ final class AppFeatureTests: XCTestCase {
         }
         await frontmostGate.waitUntilStarted()
 
-        await store.send(.system(.workspaceEvent(.terminated(bundleId: unrelatedApp.bundleId))))
-        await store.receive(.response(.runningApps([firstApp, secondApp]))) {
+        await store.send(.system(.workspaceEvent(.terminated(bundleId: unrelatedApp.bundleId)))) {
+            $0.nextRunningAppsRefreshID = 1
+            $0.pendingRunningAppsRefreshID = 0
+        }
+        await store.receive(.response(.runningAppsLoaded(id: 0, apps: [firstApp, secondApp]))) {
+            $0.pendingRunningAppsRefreshID = nil
             $0.runningApps = [firstApp, secondApp]
         }
 
@@ -1262,8 +1361,11 @@ final class AppFeatureTests: XCTestCase {
         await store.send(.system(.workspaceEvent(.terminated(bundleId: app.bundleId)))) {
             $0.switching.currentFrontmostBundleId = nil
             $0.switching.pendingProgrammaticSwitch = nil
+            $0.nextRunningAppsRefreshID = 1
+            $0.pendingRunningAppsRefreshID = 0
         }
-        await store.receive(.response(.runningApps([]))) {
+        await store.receive(.response(.runningAppsLoaded(id: 0, apps: []))) {
+            $0.pendingRunningAppsRefreshID = nil
             $0.runningApps = []
         }
 
@@ -2711,6 +2813,18 @@ final class AppFeatureTests: XCTestCase {
         XCTAssertEqual(state.totalSuccessfulSwitchCount, 12)
     }
 
+    func testTotalSuccessfulSwitchCountSaturatesOnCorruptLargeCounts() {
+        var state = AppFeature.State()
+        state.$appSwitchStatisticsStore.withLock {
+            $0.counts = [
+                "com.test.alpha": .max,
+                "com.test.browser": 1,
+            ]
+        }
+
+        XCTAssertEqual(state.totalSuccessfulSwitchCount, .max)
+    }
+
     private func makeMenuState(
         strategy: InputMethodStrategy,
         fallbackStrategy: InputMethodStrategy = .none,
@@ -2745,8 +2859,12 @@ final class AppFeatureTests: XCTestCase {
     }
 
     private func receiveStartupResponses(from store: TestStoreOf<AppFeature>) async {
-        await store.receive(.response(.launchAtLoginLoaded(.disabled)))
-        await store.receive(.switching(.response(.frontmostApplicationLoaded(nil))))
+        await store.receive(.response(.launchAtLoginLoaded(id: 0, status: .disabled))) {
+            $0.pendingLaunchAtLoginRequestID = nil
+        }
+        await store.receive(.switching(.response(.frontmostApplicationLoaded(id: 0, appInfo: nil)))) {
+            $0.switching.pendingFrontmostLoadID = nil
+        }
         let refreshID = store.state.switching.pendingInputMethodRefreshID
         await store.receive(.switching(.response(.inputMethodsLoaded(
             refreshID: refreshID ?? -1,
@@ -2755,7 +2873,9 @@ final class AppFeatureTests: XCTestCase {
             $0.switching.pendingInputMethodRefreshID = nil
             $0.switching.inputMethodCatalogStatus = .ready
         }
-        await store.receive(.response(.runningApps([])))
+        await store.receive(.response(.runningAppsLoaded(id: 0, apps: []))) {
+            $0.pendingRunningAppsRefreshID = nil
+        }
     }
 
     private func finishedStream<Element>() -> AsyncStream<Element> {

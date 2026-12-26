@@ -45,6 +45,10 @@ struct AppFeature {
         var isMenuPresented = false
         var isReadmeDemo = false
         var launchAtLoginStatus: LaunchAtLoginStatus = .disabled
+        var nextRunningAppsRefreshID = 0
+        var pendingRunningAppsRefreshID: Int?
+        var nextLaunchAtLoginRequestID = 0
+        var pendingLaunchAtLoginRequestID: Int?
         var menuStrategiesAtPresentation: [String: InputMethodStrategy] = [:]
         var runningApps: [AppInfo] = []
 
@@ -108,8 +112,10 @@ struct AppFeature {
     }
 
     enum ResponseAction: Equatable, Sendable {
-        case launchAtLoginLoaded(LaunchAtLoginStatus)
+        case launchAtLoginLoadedLegacy(LaunchAtLoginStatus)
+        case launchAtLoginLoaded(id: Int, status: LaunchAtLoginStatus)
         case runningApps([AppInfo])
+        case runningAppsLoaded(id: Int, apps: [AppInfo])
     }
 
     enum SystemAction: Equatable, Sendable {
@@ -127,7 +133,9 @@ struct AppFeature {
     }
 
     private enum CancelID {
+        case launchAtLogin
         case workspaceEvents
+        case runningApps
     }
 
     var body: some ReducerOf<Self> {
@@ -151,14 +159,22 @@ struct AppFeature {
                 guard !state.isReadmeDemo else { return .none }
                 state.appAvailability = appAvailabilityClient.snapshot(for: state.appRules.values)
                 normalizeFallbackRule(in: &state)
+                let launchAtLoginRequestID = state.nextLaunchAtLoginRequestID
+                state.nextLaunchAtLoginRequestID += 1
+                state.pendingLaunchAtLoginRequestID = launchAtLoginRequestID
                 let initialSwitchingEffect = reduceSwitching(.loadInitialState, state: &state)
+                let runningAppsEffect = refreshRunningAppsEffect(state: &state)
                 return .merge(
                     .concatenate(
                         .run { send in
-                            await send(.response(.launchAtLoginLoaded(await launchAtLoginClient.status())))
-                        },
+                            await send(.response(.launchAtLoginLoaded(
+                                id: launchAtLoginRequestID,
+                                status: await launchAtLoginClient.status()
+                            )))
+                        }
+                        .cancellable(id: CancelID.launchAtLogin, cancelInFlight: true),
                         initialSwitchingEffect,
-                        refreshRunningAppsEffect()
+                        runningAppsEffect
                     ),
                     .run { send in
                         let events = await workspaceClient.events()
@@ -173,7 +189,15 @@ struct AppFeature {
             case .view where state.isReadmeDemo:
                 return .none
 
-            case .response(.launchAtLoginLoaded(let status)):
+            case .response(.launchAtLoginLoadedLegacy(let status)):
+                state.launchAtLoginStatus = status
+                return .none
+
+            case .response(.launchAtLoginLoaded(let id, let status)):
+                guard state.pendingLaunchAtLoginRequestID == id else {
+                    return .none
+                }
+                state.pendingLaunchAtLoginRequestID = nil
                 state.launchAtLoginStatus = status
                 return .none
 
@@ -277,26 +301,51 @@ struct AppFeature {
                 }
                 return .none
 
+            case .response(.runningAppsLoaded(let id, let runningApps)):
+                guard state.pendingRunningAppsRefreshID == id else {
+                    return .none
+                }
+                state.pendingRunningAppsRefreshID = nil
+                state.runningApps = runningApps
+                for appInfo in runningApps {
+                    state.$appRulesStore.withLock { $0.upsertRecord(for: appInfo, at: now) }
+                }
+                return .none
+
             case .view(.setFallbackStrategy(let strategy)):
+                let supportedStrategy = fallbackSupportedStrategy(strategy)
+                let didChange = state.fallbackStrategy != supportedStrategy
                 state.$fallbackRuleStore.withLock { store in
-                    let supportedStrategy = fallbackSupportedStrategy(strategy)
                     guard store.strategy != supportedStrategy else {
                         return
                     }
 
                     store.strategy = supportedStrategy
                 }
-                return .none
+                guard didChange else { return .none }
+                let shouldCancel = state.switching.pendingProgrammaticSwitch?.ruleSource == .fallback
+                    && state.currentFrontmostBundleId.map { state.strategy(for: $0) == .none } == true
+                return shouldCancel
+                    ? reduceSwitching(.cancelProgrammaticSwitch, state: &state)
+                    : .none
 
             case .view(.setLaunchAtLogin(let isEnabled)):
+                let requestID = state.nextLaunchAtLoginRequestID
+                state.nextLaunchAtLoginRequestID += 1
+                state.pendingLaunchAtLoginRequestID = requestID
                 state.launchAtLoginStatus = isEnabled ? .enabled : .disabled
                 return .run { send in
-                    await send(.response(.launchAtLoginLoaded(await launchAtLoginClient.setEnabled(isEnabled))))
+                    await send(.response(.launchAtLoginLoaded(
+                        id: requestID,
+                        status: await launchAtLoginClient.setEnabled(isEnabled)
+                    )))
                 }
+                .cancellable(id: CancelID.launchAtLogin, cancelInFlight: true)
 
             case let .view(.setStrategy(bundleId, strategy)):
                 let updateDate = now
                 let fallbackAppInfo = state.runningApps.first(where: { $0.bundleId == bundleId })
+                let previousStrategy = state.appRulesStore.rules[bundleId]?.strategy
                 state.$appRulesStore.withLock { store in
                     let currentRule = store.rules[bundleId] ?? AppRuleRecord(
                         bundleId: bundleId,
@@ -317,15 +366,19 @@ struct AppFeature {
                     updatedRule.updatedAt = updateDate
                     store.rules[bundleId] = updatedRule
                 }
+                let didChange = previousStrategy != strategy || previousStrategy == nil
+                if didChange, state.switching.pendingProgrammaticSwitch?.bundleId == bundleId {
+                    return reduceSwitching(.cancelProgrammaticSwitch, state: &state)
+                }
                 return .none
 
             case .system(.workspaceEvent(.launched)):
-                return refreshRunningAppsEffect()
+                return refreshRunningAppsEffect(state: &state)
 
             case .system(.workspaceEvent(.terminated(let bundleId))):
                 return .merge(
                     reduceSwitching(.applicationTerminated(bundleId: bundleId), state: &state),
-                    refreshRunningAppsEffect()
+                    refreshRunningAppsEffect(state: &state)
                 )
 
             case .system(.workspaceEvent(.activated(let appInfo))):
@@ -357,10 +410,17 @@ struct AppFeature {
         SwitchingFeature().reduce(into: &state.switching, action: action).map(Action.switching)
     }
 
-    private func refreshRunningAppsEffect() -> Effect<Action> {
-        .run { send in
-            await send(.response(.runningApps(await workspaceClient.runningApplications())))
+    private func refreshRunningAppsEffect(state: inout State) -> Effect<Action> {
+        let refreshID = state.nextRunningAppsRefreshID
+        state.nextRunningAppsRefreshID += 1
+        state.pendingRunningAppsRefreshID = refreshID
+        return .run { send in
+            await send(.response(.runningAppsLoaded(
+                id: refreshID,
+                apps: await workspaceClient.runningApplications()
+            )))
         }
+        .cancellable(id: CancelID.runningApps, cancelInFlight: true)
     }
 
     private func fallbackSupportedStrategy(_ strategy: InputMethodStrategy) -> InputMethodStrategy {

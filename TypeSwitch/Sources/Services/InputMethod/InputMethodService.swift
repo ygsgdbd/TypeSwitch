@@ -51,8 +51,7 @@ enum InputMethodService {
         // 过滤和转换输入源
         let methods = inputSources.compactMap { source -> InputMethod? in
             guard let properties = getInputSourceProperties(source),
-                  isValidInputSourceType(properties.sourceType),
-                  properties.isSelectable, properties.isEnabled
+                  isSelectableInputSource(properties)
             else {
                 return nil
             }
@@ -72,7 +71,9 @@ enum InputMethodService {
 
         // 查找目标输入源
         guard let targetSource = inputSources.first(where: { source in
-            guard let properties = getInputSourceProperties(source) else {
+            guard let properties = getInputSourceProperties(source),
+                  isSelectableInputSource(properties)
+            else {
                 return false
             }
             return properties.sourceID == inputMethodID
@@ -142,7 +143,7 @@ enum InputMethodService {
               let sourceType = Unmanaged<CFString>.fromOpaque(sourceTypePtr).takeUnretainedValue() as String?,
               // 获取本地化名称
               let localizedNamePtr = TISGetInputSourceProperty(source, kTISPropertyLocalizedName),
-              let localizedName = Unmanaged<CFString>.fromOpaque(localizedNamePtr).takeUnretainedValue() as String?,
+              let rawLocalizedName = Unmanaged<CFString>.fromOpaque(localizedNamePtr).takeUnretainedValue() as String?,
               // 获取可选择状态
               let selectablePtr = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsSelectCapable),
               // 获取启用状态
@@ -153,6 +154,10 @@ enum InputMethodService {
 
         let isSelectable = CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(selectablePtr).takeUnretainedValue())
         let isEnabled = CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(enabledPtr).takeUnretainedValue())
+
+        let localizedName = rawLocalizedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? sourceID
+            : rawLocalizedName
 
         return InputSourceProperties(
             sourceID: sourceID,
@@ -168,5 +173,12 @@ enum InputMethodService {
     /// - Returns: 是否为有效的输入源类型
     private static func isValidInputSourceType(_ sourceType: String) -> Bool {
         sourceType == (kTISTypeKeyboardLayout as String) || sourceType == (kTISTypeKeyboardInputMode as String)
+    }
+
+    private static func isSelectableInputSource(_ properties: InputSourceProperties) -> Bool {
+        !properties.sourceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && isValidInputSourceType(properties.sourceType)
+            && properties.isSelectable
+            && properties.isEnabled
     }
 }

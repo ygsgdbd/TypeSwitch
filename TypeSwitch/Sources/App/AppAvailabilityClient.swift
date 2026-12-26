@@ -31,7 +31,17 @@ struct AppAvailabilityClient: Sendable {
 }
 
 extension AppAvailabilityClient: DependencyKey {
-    static let liveValue = Self(pathExists: { FileManager.default.fileExists(atPath: $0) })
+    static let liveValue = Self(pathExists: { path in
+        let url = URL(fileURLWithPath: path)
+        guard url.pathExtension.caseInsensitiveCompare("app") == .orderedSame,
+              let bundle = Bundle(url: url),
+              let bundleId = bundle.bundleIdentifier,
+              !bundleId.isEmpty
+        else {
+            return false
+        }
+        return FileManager.default.fileExists(atPath: path)
+    })
     static let testValue = Self(pathExists: { _ in false })
 }
 

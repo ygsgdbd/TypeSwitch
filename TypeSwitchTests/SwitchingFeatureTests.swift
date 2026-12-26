@@ -537,28 +537,10 @@ final class SwitchingFeatureTests: XCTestCase {
             $0.pendingProgrammaticSwitch?.didObserveTargetSelection = true
         }
         await store.send(.system(.inputMethodSelectedChanged("ime.jp"))) {
-            $0.pendingProgrammaticSwitch?.didObserveTargetSelection = false
-        }
-        await store.send(.response(.programmaticSwitchFinished(
-            attemptID: 0,
-            outcome: .failed(.failedToVerifyInputMethod(targetInputMethodId))
-        ))) {
             $0.pendingProgrammaticSwitch = nil
-            $0.lastSwitchAttempt = .init(
-                appName: "Editor",
-                bundleId: bundleId,
-                inputMethodId: targetInputMethodId,
-                inputMethodName: "English",
-                outcome: .failed(.failedToVerifyInputMethod(targetInputMethodId)),
-                ruleSource: .app,
-                timestamp: timestamp
-            )
         }
 
-        XCTAssertEqual(
-            store.state.lastSwitchAttempt?.outcome,
-            .failed(.failedToVerifyInputMethod(targetInputMethodId))
-        )
+        XCTAssertNil(store.state.lastSwitchAttempt)
         XCTAssertTrue(store.state.appSwitchStatisticsStore.counts.isEmpty)
     }
 

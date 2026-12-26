@@ -134,8 +134,17 @@ check-tuist:
     #!/usr/bin/env bash
     set -euo pipefail
 
+    required="$(tr -d '[:space:]' < .tuist-version)"
     if ! command -v tuist >/dev/null 2>&1; then
         echo "Tuist is required but is not installed." >&2
-        echo "Install it manually with: brew install tuist" >&2
+        echo "Install Tuist ${required} before continuing." >&2
+        exit 1
+    fi
+
+    installed="$(tuist version | tr -d '[:space:]')"
+    if [[ "$installed" != "$required" ]]; then
+        echo "Tuist version mismatch." >&2
+        echo "Required:  $required" >&2
+        echo "Installed: $installed" >&2
         exit 1
     fi

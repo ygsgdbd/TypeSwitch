@@ -225,10 +225,14 @@ struct LaunchAtLoginClient {
 extension LaunchAtLoginClient: DependencyKey {
     static let liveValue = Self(
         status: {
-            LaunchAtLoginService.status
+            await MainActor.run {
+                LaunchAtLoginService.status
+            }
         },
         setEnabled: { enabled in
-            LaunchAtLoginService.setLaunchAtLogin(enabled)
+            await MainActor.run {
+                LaunchAtLoginService.setLaunchAtLogin(enabled)
+            }
         }
     )
 

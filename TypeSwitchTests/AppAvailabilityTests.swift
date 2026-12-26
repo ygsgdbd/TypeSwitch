@@ -235,13 +235,26 @@ final class AppAvailabilityTests: XCTestCase {
 
     func testLiveAdapterObservesDirectoryCreationAndRemoval() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let rule = makeRule("editor", path: directory.path)
+        let appURL = directory.appendingPathComponent("Editor.app", isDirectory: true)
+        let rule = makeRule("editor", path: appURL.path)
         let client = AppAvailabilityClient.liveValue
         XCTAssertFalse(client.snapshot(for: [rule]).isAvailable(rule))
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: appURL, withIntermediateDirectories: true)
+        let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contentsURL, withIntermediateDirectories: true)
+        let infoPlist: [String: Any] = [
+            "CFBundleIdentifier": "editor",
+            "CFBundlePackageType": "APPL",
+        ]
+        let infoData = try PropertyListSerialization.data(
+            fromPropertyList: infoPlist,
+            format: .xml,
+            options: 0
+        )
+        try infoData.write(to: contentsURL.appendingPathComponent("Info.plist"), options: .atomic)
         defer { try? FileManager.default.removeItem(at: directory) }
         XCTAssertTrue(client.snapshot(for: [rule]).isAvailable(rule))
-        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.removeItem(at: appURL)
         XCTAssertFalse(client.snapshot(for: [rule]).isAvailable(rule))
     }
 

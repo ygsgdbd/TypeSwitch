@@ -47,6 +47,17 @@ final class AppStorageCompatibilityTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(AppRulesStore.self, from: data), store)
     }
 
+    func testAppRulesStoreCanonicalizesMismatchedDictionaryKey() throws {
+        let data = Data(
+            #"{"v":1,"rules":{"legacy-key":{"bundleId":"com.test.notes","lastKnownName":"Notes","strategy":{"none":{}},"createdAt":0,"updatedAt":0}}}"#.utf8
+        )
+
+        let store = try JSONDecoder().decode(AppRulesStore.self, from: data)
+
+        XCTAssertNil(store.rules["legacy-key"])
+        XCTAssertEqual(store.rules["com.test.notes"]?.bundleId, "com.test.notes")
+    }
+
     func testLegacyIgnoredRuleWithoutPreviousStrategyDecodesWithNil() throws {
         let data = Data(
             #"{"bundleId":"com.test.passwords","lastKnownName":"Passwords","strategy":{"ignored":{}},"createdAt":0,"updatedAt":0}"#.utf8
@@ -101,6 +112,14 @@ final class AppStorageCompatibilityTests: XCTestCase {
         let data = try JSONEncoder().encode(store)
 
         XCTAssertEqual(try JSONDecoder().decode(AppSwitchStatisticsStore.self, from: data), store)
+    }
+
+    func testAppSwitchStatisticsStoreDropsNegativeCounts() throws {
+        let data = Data(#"{"counts":{"com.test.notes":-1,"com.test.browser":2}}"#.utf8)
+
+        let store = try JSONDecoder().decode(AppSwitchStatisticsStore.self, from: data)
+
+        XCTAssertEqual(store.counts, ["com.test.notes": 0, "com.test.browser": 2])
     }
 
     func testAppRulesStoreURLUsesBundleIdentifierDirectory() {
